@@ -4,7 +4,7 @@ Tags: analytics, posthog, tracking, events, statistics
 Requires at least: 5.8
 Tested up to: 7.0
 Requires PHP: 8.2
-Stable tag: 0.10.0
+Stable tag: 0.11.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -30,20 +30,22 @@ Tagbridge is an independent project. It is not affiliated with, endorsed by, or 
 
 = Events sent to PostHog =
 
-Client-side (posthog-js): $pageview, $autocapture, $heatmap, $exception, session-replay snapshots, $identify, and product_variant_selected (WooCommerce variation picks).
+Client-side (posthog-js): $pageview, $autocapture, $heatmap, $exception, session-replay snapshots, $identify, product_variant_selected (WooCommerce variation picks), and product_viewed / product_list_viewed (see below).
 
 Server-side (posthog-php), each individually toggleable:
 
 * user_logged_in, user_registered, user_logged_out
-* product_viewed, product_list_viewed, products_searched
+* products_searched
 * product_added_to_cart, product_removed_from_cart, cart_viewed
 * coupon_applied, coupon_removed
 * checkout_viewed, checkout_started, order_placed, order_completed, product_purchased, payment_failed, order_refunded, order_cancelled
 * product_review_submitted
 
+product_viewed and product_list_viewed are sent from the browser (posthog-js) on every product, shop, category and tag page view. They keep their server-event toggles. Those pages are usually served from a full-page cache, where a server-side event would only fire when the cache is rebuilt.
+
 WooCommerce events are registered only when WooCommerce is active. Order events include value and currency and resolve to the same person as the checkout session.
 
-Event properties follow PostHog's ecommerce spec where they apply: product events carry product_id, sku, name, category, price, quantity and currency; cart_viewed, checkout_viewed, checkout_started, order_placed and order_completed carry value, revenue, shipping, tax, discount, coupon, currency and a products list; orders also carry order_id. checkout_viewed fires on every checkout page load; checkout_started fires once per cart, the first time that cart reaches checkout.
+Event properties follow PostHog's ecommerce spec where they apply: product events carry product_id, sku, name, category, price, quantity and currency; cart_viewed, checkout_viewed, checkout_started, order_placed and order_completed carry value, revenue, shipping, tax, discount, coupon, currency and a products list; orders also carry order_id, order_number, subtotal, payment_method and created_via. On order_completed and order_placed, revenue (and value) is the order total in major units (109.00 for £109), with currency as the ISO code. Each product_purchased carries product_id, variation_id, sku, name, variant, category, price (unit price before discounts), quantity, subtotal, discount, tax, revenue (line total after discounts), currency and coupon. For PostHog revenue analytics, use order_completed with revenue property "revenue", currency property "currency" and coupon property "coupon", and leave "values are in cents" off. checkout_viewed fires on every checkout page load; checkout_started fires once per cart, the first time that cart reaches checkout.
 
 = Cookie consent =
 
@@ -104,7 +106,7 @@ By default PostHog uses its normal storage. Turn on "Privacy-first cookieless mo
 * wp_head: print the posthog-js snippet
 * wp_enqueue_scripts: load the WooCommerce variant-tracking script on product pages
 * wp_login, user_register, wp_logout: the user_logged_in / user_registered / user_logged_out events (and identity on login/register)
-* template_redirect: product_viewed, product_list_viewed, products_searched, cart_viewed, checkout_viewed, checkout_started
+* template_redirect: products_searched, cart_viewed, checkout_viewed, checkout_started; product_viewed and product_list_viewed are queued here and printed in wp_footer as a posthog-js capture call
 * woocommerce_add_to_cart, woocommerce_cart_item_removed
 * woocommerce_applied_coupon, woocommerce_removed_coupon
 * comment_post: product_review_submitted
@@ -153,6 +155,11 @@ Server-side events include the visitor's IP address (resolved from your CDN / pr
 You are responsible for telling your visitors what you collect and for obtaining any consent your jurisdiction requires. Tagbridge supports the WordPress Consent API: with "Wait for cookie consent" on (off by default), PostHog stays cookieless, with session replay off, until the visitor gives statistics consent (see Cookie consent above).
 
 == Changelog ==
+
+= 0.11.0 =
+* Every order_completed and product_purchased now carries the full revenue breakdown. order events add subtotal, order_number, payment_method and created_via next to revenue, currency, shipping, tax, discount and coupon; product_purchased adds revenue (line total after discounts), subtotal, discount, tax and product, and price is always a number (before 0.10.0 it was not sent, so older events have no price and no revenue). The property code is shared in one place (OrderProps) so the order events cannot drift apart.
+* Old orders no longer report a late purchase. Orders from before 0.9.0 have no "purchase sent" flag, so a later status change (e.g. marking an old order completed or shipped) sent order_completed again, months after the payment. A purchase is now sent only when the payment is at most 7 days old (filter: tagbridge_purchase_max_age_days; 0 disables the check). Orders without a payment date still count.
+* product_viewed and product_list_viewed are now sent from the browser. Product and archive pages are served from the full-page cache, so the server-side events fired only on cache rebuilds: products whose stock changed often were over-counted and the rest under-counted. Properties are unchanged.
 
 = 0.10.0 =
 * Cookie consent: WordPress Consent API support. With the new "Wait for cookie consent" setting (off by default, so existing sites keep cookies and replay), posthog-js runs cookieless with session replay off until the visitor gives statistics consent, then switches to cookies and starts replay; withdrawing consent switches back. The check runs in the browser, so cached pages work. When it is on, Tagbridge registers with the Consent API, and the server reads the PostHog cookie only with consent. Server-side events set no cookies.
@@ -226,6 +233,9 @@ You are responsible for telling your visitors what you collect and for obtaining
 * First release: connect to PostHog (US, EU, or self-hosted / reverse proxy), validate the key before saving, and load PostHog on the front end with tracking toggles (pageviews, autocapture, session recording, person profiles, cookieless mode).
 
 == Upgrade Notice ==
+
+= 0.11.0 =
+Revenue fields on every purchase event, and product views counted from the browser so cached pages are counted on every visit.
 
 = 0.10.0 =
 Adds optional WordPress Consent API support ("Wait for cookie consent", off by default, so tracking is unchanged on upgrade). Adds checkout_started and ecommerce-spec properties, and stops sending PHP notices to error tracking.

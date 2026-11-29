@@ -14,7 +14,9 @@
 namespace Tagbridge\Modules\PostHog\Listeners;
 
 use Tagbridge\Modules\PostHog\Events\Dispatcher;
+use Tagbridge\Modules\PostHog\Frontend\BrowserEvents;
 use Tagbridge\Modules\PostHog\Identity;
+use Tagbridge\Modules\PostHog\OrderProps;
 use Tagbridge\Modules\PostHog\ProductMeta;
 
 /**
@@ -118,9 +120,10 @@ final class WooEvents {
 			return;
 		}
 
-		$this->dispatcher->capture(
+		// Sent by posthog-js, not the server: product pages are usually served
+		// from a full-page cache, where a server event fires only on cache rebuilds.
+		BrowserEvents::queue(
 			'product_viewed',
-			$this->visitor_distinct_id(),
 			array(
 				'product_id' => $product->get_id(),
 				'name'       => $product->get_name(),
@@ -157,7 +160,7 @@ final class WooEvents {
 			$variation_product     = wc_get_product( $variation_id );
 			$props['variation_id'] = (int) $variation_id;
 			$props['sku']          = $variation_product ? $variation_product->get_sku() : null;
-			$props['variant']      = $this->readable_variation( $variation );
+			$props['variant']      = OrderProps::readable_variation( $variation );
 		} elseif ( $product ) {
 			$props['sku'] = $product->get_sku();
 		}
@@ -174,30 +177,6 @@ final class WooEvents {
 		}
 
 		$this->dispatcher->capture( 'product_added_to_cart', $this->visitor_distinct_id(), $props );
-	}
-
-	/**
-	 * Turn a chosen-variation array (attribute_pa_size => m) into a readable
-	 * string (size: m), or null when empty.
-	 *
-	 * @param array $variation Chosen variation attributes.
-	 * @return string|null
-	 */
-	private function readable_variation( $variation ) {
-		if ( ! is_array( $variation ) || empty( $variation ) ) {
-			return null;
-		}
-
-		$parts = array();
-		foreach ( $variation as $key => $value ) {
-			if ( '' === (string) $value ) {
-				continue;
-			}
-			$key     = preg_replace( '/^attribute_(pa_)?/', '', (string) $key );
-			$parts[] = $key . ': ' . $value;
-		}
-
-		return $parts ? implode( ', ', $parts ) : null;
 	}
 
 	/**
@@ -249,6 +228,13 @@ final class WooEvents {
 		$order->update_meta_data( self::ORDER_PURCHASE_SENT_META, current_time( 'mysql', true ) );
 		$order->save();
 
+		// An order paid long ago that only now changes status (e.g. an order from
+		// before Tagbridge tracked purchases being marked shipped) is not a new
+		// purchase: flag it as handled, but send nothing.
+		if ( OrderProps::is_stale_payment( $order, time() ) ) {
+			return;
+		}
+
 		$distinct_id = $this->order_distinct_id( $order );
 
 		$this->dispatcher->capture(
@@ -258,31 +244,11 @@ final class WooEvents {
 		);
 
 		// One product_purchased per line item, so sales break down by SKU, variant,
-		// and attribute with per-item quantity and revenue.
-		foreach ( $order->get_items() as $item ) {
-			if ( ! $item instanceof \WC_Order_Item_Product ) {
-				continue;
-			}
-
-			$product    = $item->get_product();
-			$is_variant = $product && $product->is_type( 'variation' );
-			$parent     = $is_variant ? wc_get_product( $product->get_parent_id() ) : $product;
-
-			$props = array(
-				'order_id'     => $order->get_id(),
-				'product_id'   => (int) $item->get_product_id(),
-				'variation_id' => (int) $item->get_variation_id(),
-				'name'         => $item->get_name(),
-				'sku'          => $product ? $product->get_sku() : null,
-				'quantity'     => (int) $item->get_quantity(),
-				'category'     => ProductMeta::primary_category( $parent ),
-				'price'        => $item->get_quantity() ? round( (float) $item->get_subtotal() / (int) $item->get_quantity(), 2 ) : null,
-				'line_total'   => (float) $item->get_total(),
-				'value'        => (float) $item->get_total(),
-				'coupon'       => $this->order_coupon( $order ),
-				'currency'     => $order->get_currency(),
-				'variant'      => $is_variant ? $this->readable_variation( $product->get_variation_attributes() ) : null,
-			) + ProductMeta::collect( $parent );
+		// and attribute with per-item price, quantity and revenue.
+		foreach ( OrderProps::product_items( $order ) as $item ) {
+			$product = $item->get_product();
+			$parent  = $product && $product->is_type( 'variation' ) ? wc_get_product( $product->get_parent_id() ) : $product;
+			$props   = OrderProps::line_item( $order, $item ) + ProductMeta::collect( $parent );
 
 			$this->dispatcher->capture( 'product_purchased', $distinct_id, $props );
 		}
@@ -311,9 +277,9 @@ final class WooEvents {
 			return;
 		}
 
-		$this->dispatcher->capture(
+		// Browser-side for the same reason as product_viewed: archives are cached.
+		BrowserEvents::queue(
 			'product_list_viewed',
-			$this->visitor_distinct_id(),
 			array(
 				'list_type'     => $list_type,
 				'term_id'       => $term instanceof \WP_Term ? (int) $term->term_id : null,
@@ -623,56 +589,13 @@ final class WooEvents {
 	}
 
 	/**
-	 * Order properties shared by order_placed and order_completed, named as in
-	 * PostHog's ecommerce spec. value stays the order total (gross) as before,
-	 * so existing revenue insights keep their meaning.
+	 * Order properties shared by order_placed and order_completed.
 	 *
 	 * @param \WC_Order $order The order.
 	 * @return array<string,mixed>
 	 */
 	private function order_props( \WC_Order $order ) {
-		$products = array();
-		foreach ( $order->get_items() as $item ) {
-			if ( ! $item instanceof \WC_Order_Item_Product ) {
-				continue;
-			}
-			$product    = $item->get_product();
-			$parent     = $product && $product->is_type( 'variation' ) ? wc_get_product( $product->get_parent_id() ) : $product;
-			$quantity   = (int) $item->get_quantity();
-			$products[] = array(
-				'product_id'   => (int) $item->get_product_id(),
-				'variation_id' => (int) $item->get_variation_id(),
-				'sku'          => $product ? $product->get_sku() : null,
-				'name'         => $item->get_name(),
-				'category'     => ProductMeta::primary_category( $parent ),
-				'price'        => $quantity ? round( (float) $item->get_subtotal() / $quantity, 2 ) : null,
-				'quantity'     => $quantity,
-			);
-		}
-
-		return array(
-			'order_id'   => $order->get_id(),
-			'value'      => (float) $order->get_total(),
-			'revenue'    => (float) $order->get_total(),
-			'shipping'   => (float) $order->get_shipping_total(),
-			'tax'        => (float) $order->get_total_tax(),
-			'discount'   => (float) $order->get_discount_total(),
-			'coupon'     => $this->order_coupon( $order ),
-			'currency'   => $order->get_currency(),
-			'item_count' => $order->get_item_count(),
-			'products'   => $products,
-		);
-	}
-
-	/**
-	 * The coupon codes used on an order, comma-separated, or null.
-	 *
-	 * @param \WC_Order $order The order.
-	 * @return string|null
-	 */
-	private function order_coupon( \WC_Order $order ) {
-		$codes = $order->get_coupon_codes();
-		return $codes ? implode( ',', $codes ) : null;
+		return OrderProps::order( $order );
 	}
 
 	/**
