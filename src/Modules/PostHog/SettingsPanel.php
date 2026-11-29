@@ -344,14 +344,14 @@ final class SettingsPanel {
 							'server_events',
 							'product_viewed',
 							__( 'Product viewed', 'tagbridge' ),
-							__( 'WooCommerce: a product page was viewed.', 'tagbridge' ),
+							__( 'WooCommerce: a product page was viewed. Sent from the browser so cached pages still count every visit.', 'tagbridge' ),
 							! empty( $server['product_viewed'] )
 						);
 						$this->row(
 							'server_events',
 							'product_list_viewed',
 							__( 'Product list viewed', 'tagbridge' ),
-							__( 'WooCommerce: a shop, category, or tag archive was viewed.', 'tagbridge' ),
+							__( 'WooCommerce: a shop, category, or tag archive was viewed. Sent from the browser so cached pages still count every visit.', 'tagbridge' ),
 							! empty( $server['product_list_viewed'] )
 						);
 						$this->row(
@@ -428,7 +428,7 @@ final class SettingsPanel {
 							'server_events',
 							'product_purchased',
 							__( 'Product purchased', 'tagbridge' ),
-							__( 'WooCommerce: one event per line item in a completed order (SKU, variant, quantity, revenue).', 'tagbridge' ),
+							__( 'WooCommerce: one event per line item in a completed order (SKU, variant, price, quantity, revenue).', 'tagbridge' ),
 							! empty( $server['product_purchased'] )
 						);
 						$this->row(
