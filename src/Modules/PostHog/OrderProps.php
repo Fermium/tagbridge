@@ -116,6 +116,33 @@ final class OrderProps {
 	}
 
 	/**
+	 * Whether the order's payment is too old to be reported as a purchase now.
+	 *
+	 * Purchases are de-duplicated with an order flag, but orders from before the
+	 * flag existed have none, so a later status change (completed, shipped) would
+	 * report them as new purchases. A payment taken more than
+	 * `tagbridge_purchase_max_age_days` days ago (default 7) is treated as such an
+	 * old order. Orders without a payment date (marked paid by hand) are new.
+	 *
+	 * @param \WC_Order $order The order.
+	 * @param int       $now   Current Unix time.
+	 * @return bool
+	 */
+	public static function is_stale_payment( $order, $now ) {
+		$paid = $order->get_date_paid();
+		if ( ! $paid instanceof \DateTimeInterface ) {
+			return false;
+		}
+
+		$days = function_exists( 'apply_filters' ) ? (int) apply_filters( 'tagbridge_purchase_max_age_days', 7 ) : 7;
+		if ( $days <= 0 ) {
+			return false;
+		}
+
+		return ( $now - $paid->getTimestamp() ) > $days * 86400;
+	}
+
+	/**
 	 * The order's product line items.
 	 *
 	 * @param \WC_Order $order The order.

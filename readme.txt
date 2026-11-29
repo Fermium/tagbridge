@@ -158,6 +158,7 @@ You are responsible for telling your visitors what you collect and for obtaining
 
 = 0.11.0 =
 * Every order_completed and product_purchased now carries the full revenue breakdown. order events add subtotal, order_number, payment_method and created_via next to revenue, currency, shipping, tax, discount and coupon; product_purchased adds revenue (line total after discounts), subtotal, discount, tax and product, and price is always a number (before 0.10.0 it was not sent, so older events have no price and no revenue). The property code is shared in one place (OrderProps) so the order events cannot drift apart.
+* Old orders no longer report a late purchase. Orders from before 0.9.0 have no "purchase sent" flag, so a later status change (e.g. marking an old order completed or shipped) sent order_completed again, months after the payment. A purchase is now sent only when the payment is at most 7 days old (filter: tagbridge_purchase_max_age_days; 0 disables the check). Orders without a payment date still count.
 * product_viewed and product_list_viewed are now sent from the browser. Product and archive pages are served from the full-page cache, so the server-side events fired only on cache rebuilds: products whose stock changed often were over-counted and the rest under-counted. Properties are unchanged.
 
 = 0.10.0 =

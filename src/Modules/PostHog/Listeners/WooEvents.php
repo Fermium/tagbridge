@@ -228,6 +228,13 @@ final class WooEvents {
 		$order->update_meta_data( self::ORDER_PURCHASE_SENT_META, current_time( 'mysql', true ) );
 		$order->save();
 
+		// An order paid long ago that only now changes status (e.g. an order from
+		// before Tagbridge tracked purchases being marked shipped) is not a new
+		// purchase: flag it as handled, but send nothing.
+		if ( OrderProps::is_stale_payment( $order, time() ) ) {
+			return;
+		}
+
 		$distinct_id = $this->order_distinct_id( $order );
 
 		$this->dispatcher->capture(

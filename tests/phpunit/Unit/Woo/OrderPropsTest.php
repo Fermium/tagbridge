@@ -181,4 +181,18 @@ final class OrderPropsTest extends TestCase {
 		$this->assertSame( 45.0, $line['revenue'] );
 		$this->assertSame( 0, $line['variation_id'] );
 	}
+
+	public function test_stale_payment(): void {
+		Functions\when( 'apply_filters' )->returnArg( 2 );
+		$now = strtotime( '2026-11-27 09:33:42 UTC' );
+
+		$old = $this->order( array( 'date_paid' => new \DateTimeImmutable( '2026-06-08 11:31:57 UTC' ) ) );
+		$this->assertTrue( OrderProps::is_stale_payment( $old, $now ), 'A June payment re-statused in November is not a purchase.' );
+
+		$fresh = $this->order( array( 'date_paid' => new \DateTimeImmutable( '2026-11-27 09:30:00 UTC' ) ) );
+		$this->assertFalse( OrderProps::is_stale_payment( $fresh, $now ) );
+
+		$unpaid = $this->order( array( 'date_paid' => null ) );
+		$this->assertFalse( OrderProps::is_stale_payment( $unpaid, $now ), 'No payment date: a manual order, treat as new.' );
+	}
 }
